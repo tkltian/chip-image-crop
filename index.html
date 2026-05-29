@@ -1,0 +1,547 @@
+<!--
+  Chip Image Crop — Circle Cropper for UV-Printed Chip Designs
+
+  Internal tool for LT Innovations LLC (LTandXTF Etsy shop).
+  Workflow:
+    1. Upload a reference design. Drag and resize the circle to mark the print area.
+    2. Save the crop preset (persisted in localStorage).
+    3. Upload many customer images. The same circle crop is applied to all of them.
+    4. Download as a ZIP of transparent-background PNGs ready to drop into the chip mockup.
+
+  100% client-side — no images leave your browser.
+  Uses JSZip (CDN) for the ZIP packaging.
+
+  Copyright (c) 2026 LT Innovations LLC
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chip Image Crop — Circle Cropper for UV Chip Designs</title>
+<style>
+  body { font-family: sans-serif; background: #f5f5f5; color: #222; margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+  h1 { margin: 0 0 4px 0; }
+  h2.sub { margin: 0 0 20px 0; font-size: 16px; color: #666; font-weight: normal; }
+
+  .privacy-notice { max-width: 760px; padding: 12px 20px; background: #e8f5e9; border-left: 4px solid #4caf50; border-radius: 4px; font-size: 13px; color: #2e7d32; margin-bottom: 24px; }
+  .privacy-notice strong { color: #1b5e20; }
+
+  .stage { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 22px 26px; margin: 0 0 22px 0; width: min(900px, 96vw); box-shadow: 0 2px 8px rgba(0,0,0,0.04); }
+  .stage h3 { margin: 0 0 6px 0; font-size: 17px; }
+  .stage .hint { font-size: 13px; color: #666; margin: 0 0 14px 0; }
+  .stage[data-step]::before { content: "Step " attr(data-step); display: inline-block; background: #007bff; color: #fff; font-size: 12px; padding: 2px 9px; border-radius: 10px; margin-right: 8px; font-weight: bold; vertical-align: middle; position: relative; top: -2px; }
+
+  .btn { padding: 8px 16px; background: #007bff; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; font-weight: 500; }
+  .btn:hover:not(:disabled) { background: #0056cc; }
+  .btn:disabled { background: #999; cursor: not-allowed; }
+  .btn.secondary { background: #6c757d; }
+  .btn.secondary:hover:not(:disabled) { background: #545b62; }
+  .btn.success { background: #28a745; }
+  .btn.success:hover:not(:disabled) { background: #1f8a39; }
+  .btn.danger { background: #dc3545; }
+  .btn.danger:hover:not(:disabled) { background: #b62a36; }
+
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+  .row label { font-size: 13px; color: #555; }
+  .row input[type="number"] { width: 90px; padding: 5px; font-size: 14px; border: 1px solid #ccc; border-radius: 4px; }
+  .row input[type="file"] { font-size: 13px; }
+
+  /* The interactive canvas where you drag/resize the circle */
+  .editor-wrap { position: relative; display: inline-block; max-width: 100%; }
+  .editor-canvas { display: block; max-width: 100%; height: auto; border: 1px solid #ccc; background: repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 50% / 20px 20px; cursor: crosshair; }
+  .editor-readout { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: #555; background: #f0f0f0; padding: 8px 10px; border-radius: 4px; margin-top: 8px; display: inline-block; }
+
+  /* Batch preview grid */
+  .batch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-top: 14px; }
+  .batch-tile { border: 1px solid #ddd; border-radius: 4px; padding: 8px; background: #fafafa; text-align: center; }
+  .batch-tile img { width: 100%; height: auto; max-height: 140px; object-fit: contain; background: repeating-conic-gradient(#eee 0% 25%, #fff 0% 50%) 50% / 12px 12px; }
+  .batch-tile .fname { display: block; font-size: 11px; color: #555; margin-top: 4px; word-break: break-all; }
+  .batch-tile.error { border-color: #dc3545; background: #fff5f5; }
+  .batch-tile.error .fname { color: #dc3545; }
+
+  .status { font-size: 13px; color: #555; margin: 8px 0; min-height: 18px; }
+  .status.success { color: #1f8a39; font-weight: 500; }
+  .status.error { color: #b62a36; font-weight: 500; }
+
+  details { margin-top: 14px; font-size: 13px; color: #555; }
+  details summary { cursor: pointer; user-select: none; }
+  details code { background: #f0f0f0; padding: 1px 4px; border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<h1>Chip Image Crop 🎯</h1>
+<h2 class="sub">Crop the print circle out of customer images in batch</h2>
+
+<div class="privacy-notice">
+  <strong>🔒 100% Local & Private:</strong> This tool runs entirely in your browser. Customer images are processed on your device and never uploaded to any server.
+</div>
+
+<!-- ============ STEP 1: Set the crop circle ============ -->
+<div class="stage" data-step="1">
+  <h3>Set the crop circle</h3>
+  <p class="hint">Upload <b>one reference image</b> (same dimensions as the customer batch).
+    Drag the circle to position it; drag the edge to resize.
+    Click <b>Save Preset</b> when it covers exactly the print area.</p>
+
+  <div class="row">
+    <input type="file" id="referenceFile" accept="image/*">
+    <button class="btn" id="centerBtn" disabled>Center Circle</button>
+    <button class="btn" id="maxBtn" disabled>Maximize Circle</button>
+    <button class="btn success" id="savePresetBtn" disabled>💾 Save Preset</button>
+    <button class="btn danger" id="clearPresetBtn">Clear Preset</button>
+  </div>
+
+  <div class="editor-wrap">
+    <canvas id="editorCanvas" class="editor-canvas" width="600" height="400"></canvas>
+  </div>
+
+  <div class="editor-readout" id="readout">No image loaded.</div>
+
+  <div class="status" id="presetStatus"></div>
+
+  <details>
+    <summary>Advanced: numeric coordinates (in source-image pixels)</summary>
+    <div class="row" style="margin-top: 10px;">
+      <label>Center X: <input type="number" id="numX" step="1" disabled></label>
+      <label>Center Y: <input type="number" id="numY" step="1" disabled></label>
+      <label>Radius: <input type="number" id="numR" step="1" disabled></label>
+      <button class="btn secondary" id="applyNumBtn" disabled>Apply</button>
+    </div>
+  </details>
+</div>
+
+<!-- ============ STEP 2: Batch process ============ -->
+<div class="stage" data-step="2">
+  <h3>Batch crop customer images</h3>
+  <p class="hint">Upload one or many customer images. Each one will be cropped to the saved circle.
+    Outputs are <b>square PNGs with transparent corners</b>, sized to <code>output × output</code> pixels (default 1000).</p>
+
+  <div class="row">
+    <input type="file" id="batchFiles" accept="image/*" multiple disabled>
+    <label>Output size: <input type="number" id="outputSize" value="1000" min="100" max="4000" step="50"></label>
+    <button class="btn success" id="processBtn" disabled>Process & Download ZIP</button>
+  </div>
+
+  <div class="status" id="batchStatus">Save a crop preset above first.</div>
+
+  <div class="batch-grid" id="batchGrid"></div>
+</div>
+
+<details style="max-width: 760px; margin-top: 16px;">
+  <summary><b>How it works</b></summary>
+  <p>The tool stores the crop circle as <code>(centerX, centerY, radius)</code> measured in
+    <b>pixels of the reference image</b>. When you batch-process, each customer image is first
+    resampled (preserving aspect ratio) to match the reference image's dimensions, then the same
+    circle is cropped out, and the result is rendered onto a square transparent canvas of the
+    chosen output size. The preset is saved in your browser's <code>localStorage</code> so it
+    persists between sessions.</p>
+  <p>If a customer image has different proportions than the reference (e.g. landscape vs square),
+    it is letterboxed onto the reference canvas before cropping — so the crop stays consistent
+    even when input shape varies.</p>
+</details>
+
+<!-- JSZip for batch download -->
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+
+<script>
+(() => {
+  'use strict';
+
+  // ───────────────────────────────────────────────────────────────────────
+  // State
+  // ───────────────────────────────────────────────────────────────────────
+  const STORAGE_KEY = 'chipImageCrop_preset_v1';
+
+  let referenceImg = null;     // HTMLImageElement of the reference (full resolution)
+  let refWidth = 0, refHeight = 0;
+  let displayScale = 1;        // editor canvas display / reference pixel ratio
+
+  // The crop circle in REFERENCE-IMAGE pixel coordinates (the persistent unit)
+  let crop = { x: 0, y: 0, r: 0 };
+
+  // Dragging state on the editor canvas
+  let drag = null; // {mode: 'move'|'resize', startX, startY, startCrop}
+
+  // ───────────────────────────────────────────────────────────────────────
+  // DOM
+  // ───────────────────────────────────────────────────────────────────────
+  const $ = id => document.getElementById(id);
+  const refFile = $('referenceFile');
+  const editor = $('editorCanvas');
+  const ctx = editor.getContext('2d');
+  const readout = $('readout');
+  const presetStatus = $('presetStatus');
+  const savePresetBtn = $('savePresetBtn');
+  const clearPresetBtn = $('clearPresetBtn');
+  const centerBtn = $('centerBtn');
+  const maxBtn = $('maxBtn');
+  const numX = $('numX'), numY = $('numY'), numR = $('numR'), applyNumBtn = $('applyNumBtn');
+  const batchFiles = $('batchFiles');
+  const outputSize = $('outputSize');
+  const processBtn = $('processBtn');
+  const batchStatus = $('batchStatus');
+  const batchGrid = $('batchGrid');
+
+  // ───────────────────────────────────────────────────────────────────────
+  // Preset persistence
+  // ───────────────────────────────────────────────────────────────────────
+  function loadPreset() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      const p = JSON.parse(raw);
+      if (typeof p.x === 'number' && typeof p.y === 'number' && typeof p.r === 'number'
+          && typeof p.refW === 'number' && typeof p.refH === 'number') return p;
+    } catch (e) {}
+    return null;
+  }
+  function savePreset() {
+    const p = { x: crop.x, y: crop.y, r: crop.r, refW: refWidth, refH: refHeight, savedAt: Date.now() };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(p));
+    showPresetStatus(`✅ Preset saved (center ${Math.round(crop.x)}, ${Math.round(crop.y)}, radius ${Math.round(crop.r)} px in a ${refWidth}×${refHeight} reference).`, 'success');
+    updateBatchEnabled();
+  }
+  function clearPreset() {
+    localStorage.removeItem(STORAGE_KEY);
+    showPresetStatus('Preset cleared.', '');
+    updateBatchEnabled();
+  }
+  function showPresetStatus(msg, kind) {
+    presetStatus.textContent = msg;
+    presetStatus.className = 'status' + (kind ? ' ' + kind : '');
+  }
+
+  // ───────────────────────────────────────────────────────────────────────
+  // Reference image upload
+  // ───────────────────────────────────────────────────────────────────────
+  refFile.addEventListener('change', e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const img = new Image();
+    img.onload = () => {
+      referenceImg = img;
+      refWidth = img.naturalWidth;
+      refHeight = img.naturalHeight;
+      // Initialize crop from saved preset (if dimensions match) else center it
+      const saved = loadPreset();
+      if (saved && saved.refW === refWidth && saved.refH === refHeight) {
+        crop = { x: saved.x, y: saved.y, r: saved.r };
+        showPresetStatus(`Loaded saved preset (center ${Math.round(crop.x)}, ${Math.round(crop.y)}, radius ${Math.round(crop.r)}).`, 'success');
+      } else {
+        // default: max-inscribed circle, centered
+        crop = { x: refWidth / 2, y: refHeight / 2, r: Math.min(refWidth, refHeight) / 2 * 0.9 };
+        if (saved && (saved.refW !== refWidth || saved.refH !== refHeight)) {
+          showPresetStatus(`⚠️ Saved preset is for a ${saved.refW}×${saved.refH} image; this one is ${refWidth}×${refHeight}. Using default.`, '');
+        } else {
+          showPresetStatus('', '');
+        }
+      }
+      fitEditor();
+      [centerBtn, maxBtn, savePresetBtn, numX, numY, numR, applyNumBtn].forEach(b => b.disabled = false);
+      updateBatchEnabled();
+      draw();
+    };
+    img.src = URL.createObjectURL(f);
+  });
+
+  // Resize the editor canvas to fit the reference image within a reasonable display box
+  function fitEditor() {
+    const maxW = Math.min(window.innerWidth - 80, 860);
+    const maxH = 540;
+    const scale = Math.min(maxW / refWidth, maxH / refHeight, 1);
+    displayScale = scale;
+    editor.width = Math.round(refWidth * scale);
+    editor.height = Math.round(refHeight * scale);
+    editor.style.width = editor.width + 'px';
+    editor.style.height = editor.height + 'px';
+  }
+
+  function draw() {
+    if (!referenceImg) return;
+    ctx.clearRect(0, 0, editor.width, editor.height);
+    ctx.drawImage(referenceImg, 0, 0, editor.width, editor.height);
+    // Dim everything outside the circle
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.rect(0, 0, editor.width, editor.height);
+    const dx = crop.x * displayScale, dy = crop.y * displayScale, dr = crop.r * displayScale;
+    ctx.arc(dx, dy, dr, 0, Math.PI * 2, true); // counter-clockwise => cuts hole
+    ctx.fill('evenodd');
+    ctx.restore();
+    // Circle outline
+    ctx.beginPath();
+    ctx.arc(dx, dy, dr, 0, Math.PI * 2);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#fff';
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#000';
+    ctx.stroke();
+    // Resize handle on the right edge of the circle
+    ctx.beginPath();
+    ctx.arc(dx + dr, dy, 7, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#007bff';
+    ctx.stroke();
+    // Center crosshair
+    ctx.beginPath();
+    ctx.moveTo(dx - 8, dy); ctx.lineTo(dx + 8, dy);
+    ctx.moveTo(dx, dy - 8); ctx.lineTo(dx, dy + 8);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+    ctx.stroke();
+    updateReadout();
+    syncNumericInputs();
+  }
+
+  function updateReadout() {
+    readout.textContent =
+      `Reference: ${refWidth} × ${refHeight} px   |   ` +
+      `Circle center (${Math.round(crop.x)}, ${Math.round(crop.y)}) px   |   ` +
+      `Radius ${Math.round(crop.r)} px   |   ` +
+      `Diameter ${Math.round(crop.r * 2)} px (${((crop.r * 2 / Math.min(refWidth, refHeight)) * 100).toFixed(1)}% of short edge)`;
+  }
+  function syncNumericInputs() {
+    numX.value = Math.round(crop.x);
+    numY.value = Math.round(crop.y);
+    numR.value = Math.round(crop.r);
+  }
+
+  // ───────────────────────────────────────────────────────────────────────
+  // Editor interaction
+  // ───────────────────────────────────────────────────────────────────────
+  editor.addEventListener('pointerdown', e => {
+    if (!referenceImg) return;
+    const rect = editor.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / displayScale;
+    const py = (e.clientY - rect.top) / displayScale;
+    const dxFromCenter = px - crop.x;
+    const dyFromCenter = py - crop.y;
+    const distFromCenter = Math.hypot(dxFromCenter, dyFromCenter);
+    // Resize handle is at (crop.x + crop.r, crop.y); generous hit box for resize on the rim too
+    const handleDist = Math.hypot(px - (crop.x + crop.r), py - crop.y);
+    const handleHitR = 14 / displayScale;
+    const rimHitTolerance = 12 / displayScale;
+    if (handleDist < handleHitR || Math.abs(distFromCenter - crop.r) < rimHitTolerance) {
+      drag = { mode: 'resize', startX: px, startY: py, startCrop: { ...crop } };
+    } else if (distFromCenter < crop.r) {
+      drag = { mode: 'move', startX: px, startY: py, startCrop: { ...crop } };
+    } else {
+      return;
+    }
+    editor.setPointerCapture(e.pointerId);
+  });
+  editor.addEventListener('pointermove', e => {
+    if (!drag) {
+      // Cursor hint
+      if (!referenceImg) return;
+      const rect = editor.getBoundingClientRect();
+      const px = (e.clientX - rect.left) / displayScale;
+      const py = (e.clientY - rect.top) / displayScale;
+      const handleDist = Math.hypot(px - (crop.x + crop.r), py - crop.y);
+      const handleHitR = 14 / displayScale;
+      const distFromCenter = Math.hypot(px - crop.x, py - crop.y);
+      const rimHitTolerance = 12 / displayScale;
+      if (handleDist < handleHitR || Math.abs(distFromCenter - crop.r) < rimHitTolerance) editor.style.cursor = 'ew-resize';
+      else if (distFromCenter < crop.r) editor.style.cursor = 'move';
+      else editor.style.cursor = 'crosshair';
+      return;
+    }
+    const rect = editor.getBoundingClientRect();
+    const px = (e.clientX - rect.left) / displayScale;
+    const py = (e.clientY - rect.top) / displayScale;
+    if (drag.mode === 'move') {
+      crop.x = drag.startCrop.x + (px - drag.startX);
+      crop.y = drag.startCrop.y + (py - drag.startY);
+    } else {
+      crop.r = Math.max(8, Math.hypot(px - crop.x, py - crop.y));
+    }
+    clampCrop();
+    draw();
+  });
+  editor.addEventListener('pointerup', e => {
+    drag = null;
+    try { editor.releasePointerCapture(e.pointerId); } catch {}
+  });
+
+  function clampCrop() {
+    // Keep circle entirely inside the image
+    crop.r = Math.max(8, Math.min(crop.r, Math.min(refWidth, refHeight) / 2));
+    crop.x = Math.max(crop.r, Math.min(refWidth - crop.r, crop.x));
+    crop.y = Math.max(crop.r, Math.min(refHeight - crop.r, crop.y));
+  }
+
+  // ───────────────────────────────────────────────────────────────────────
+  // Buttons
+  // ───────────────────────────────────────────────────────────────────────
+  centerBtn.addEventListener('click', () => {
+    crop.x = refWidth / 2;
+    crop.y = refHeight / 2;
+    clampCrop();
+    draw();
+  });
+  maxBtn.addEventListener('click', () => {
+    crop.r = Math.min(refWidth, refHeight) / 2;
+    crop.x = refWidth / 2;
+    crop.y = refHeight / 2;
+    clampCrop();
+    draw();
+  });
+  savePresetBtn.addEventListener('click', savePreset);
+  clearPresetBtn.addEventListener('click', clearPreset);
+  applyNumBtn.addEventListener('click', () => {
+    crop.x = parseFloat(numX.value) || crop.x;
+    crop.y = parseFloat(numY.value) || crop.y;
+    crop.r = parseFloat(numR.value) || crop.r;
+    clampCrop();
+    draw();
+  });
+
+  window.addEventListener('resize', () => { if (referenceImg) { fitEditor(); draw(); } });
+
+  // ───────────────────────────────────────────────────────────────────────
+  // Batch processing
+  // ───────────────────────────────────────────────────────────────────────
+  function updateBatchEnabled() {
+    const saved = loadPreset();
+    if (saved) {
+      batchFiles.disabled = false;
+      batchStatus.textContent = `Preset ready (radius ${Math.round(saved.r)}px on ${saved.refW}×${saved.refH} ref). Upload customer images below.`;
+      batchStatus.className = 'status';
+    } else {
+      batchFiles.disabled = true;
+      processBtn.disabled = true;
+      batchStatus.textContent = 'Save a crop preset above first.';
+      batchStatus.className = 'status';
+    }
+  }
+
+  let queuedFiles = [];
+  batchFiles.addEventListener('change', e => {
+    queuedFiles = Array.from(e.target.files);
+    batchGrid.innerHTML = '';
+    queuedFiles.forEach(f => {
+      const tile = document.createElement('div');
+      tile.className = 'batch-tile';
+      tile.dataset.name = f.name;
+      const img = document.createElement('img');
+      img.src = URL.createObjectURL(f);
+      tile.appendChild(img);
+      const lbl = document.createElement('span');
+      lbl.className = 'fname';
+      lbl.textContent = f.name;
+      tile.appendChild(lbl);
+      batchGrid.appendChild(tile);
+    });
+    processBtn.disabled = queuedFiles.length === 0;
+    if (queuedFiles.length) {
+      batchStatus.textContent = `${queuedFiles.length} image(s) queued. Click Process & Download when ready.`;
+      batchStatus.className = 'status';
+    }
+  });
+
+  // Crop one File → returns {blob, name} or {error, name}
+  async function cropOne(file, preset, outSize) {
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          // Render the source image scaled (letterboxed) onto a refW × refH staging canvas
+          const stage = document.createElement('canvas');
+          stage.width = preset.refW;
+          stage.height = preset.refH;
+          const sctx = stage.getContext('2d');
+          // letterbox-fit
+          const scale = Math.min(stage.width / img.naturalWidth, stage.height / img.naturalHeight);
+          const dw = img.naturalWidth * scale;
+          const dh = img.naturalHeight * scale;
+          const dx = (stage.width - dw) / 2;
+          const dy = (stage.height - dh) / 2;
+          sctx.drawImage(img, dx, dy, dw, dh);
+
+          // Output canvas: square outSize × outSize, transparent
+          const out = document.createElement('canvas');
+          out.width = outSize;
+          out.height = outSize;
+          const octx = out.getContext('2d');
+          // Map the circle at (preset.x, preset.y, preset.r) in stage-coords
+          // to a full-frame circle at (outSize/2, outSize/2, outSize/2) in out-coords.
+          const srcSize = preset.r * 2;
+          const sx = preset.x - preset.r;
+          const sy = preset.y - preset.r;
+          // Clip to a circle and draw the square source patch
+          octx.save();
+          octx.beginPath();
+          octx.arc(outSize / 2, outSize / 2, outSize / 2, 0, Math.PI * 2);
+          octx.clip();
+          octx.drawImage(stage, sx, sy, srcSize, srcSize, 0, 0, outSize, outSize);
+          octx.restore();
+
+          out.toBlob(blob => {
+            resolve({ blob, name: file.name });
+          }, 'image/png');
+        } catch (err) {
+          resolve({ error: err.message || String(err), name: file.name });
+        }
+      };
+      img.onerror = () => resolve({ error: 'Failed to load image', name: file.name });
+      img.src = URL.createObjectURL(file);
+    });
+  }
+
+  processBtn.addEventListener('click', async () => {
+    const preset = loadPreset();
+    if (!preset) {
+      batchStatus.textContent = 'No preset saved. Save one in Step 1 first.';
+      batchStatus.className = 'status error';
+      return;
+    }
+    const outSize = Math.max(100, Math.min(4000, parseInt(outputSize.value, 10) || 1000));
+    processBtn.disabled = true;
+    const zip = new JSZip();
+    let okCount = 0, errCount = 0;
+    for (let i = 0; i < queuedFiles.length; i++) {
+      const f = queuedFiles[i];
+      batchStatus.textContent = `Cropping ${i + 1}/${queuedFiles.length}: ${f.name}…`;
+      batchStatus.className = 'status';
+      const result = await cropOne(f, preset, outSize);
+      const tile = batchGrid.querySelector(`[data-name="${CSS.escape(f.name)}"]`);
+      if (result.blob) {
+        const outName = f.name.replace(/\.[^.]+$/, '') + '_circle.png';
+        zip.file(outName, result.blob);
+        if (tile) {
+          const url = URL.createObjectURL(result.blob);
+          tile.querySelector('img').src = url;
+        }
+        okCount++;
+      } else {
+        if (tile) tile.classList.add('error');
+        errCount++;
+      }
+    }
+    batchStatus.textContent = `Packaging ZIP…`;
+    const zipBlob = await zip.generateAsync({ type: 'blob' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(zipBlob);
+    a.download = `chip_crops_${new Date().toISOString().slice(0, 10)}.zip`;
+    document.body.appendChild(a); a.click(); a.remove();
+    batchStatus.textContent = `Done. ${okCount} cropped${errCount ? `, ${errCount} failed` : ''}. ZIP downloaded.`;
+    batchStatus.className = errCount ? 'status error' : 'status success';
+    processBtn.disabled = false;
+  });
+
+  // ───────────────────────────────────────────────────────────────────────
+  // Init
+  // ───────────────────────────────────────────────────────────────────────
+  updateBatchEnabled();
+})();
+</script>
+
+</body>
+</html>
